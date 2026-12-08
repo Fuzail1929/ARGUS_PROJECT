@@ -28,14 +28,13 @@ The midterm report and slides are in [`docs/midterm/`](docs/midterm/).
 | [`eval/run_eval.py`](eval/run_eval.py), [`eval/run_all.sh`](eval/run_all.sh) | Local zero-shot evaluation (MLX, Apple silicon). |
 | [`eval/score.py`](eval/score.py) | Reliability scorer (v2): abstention, false refusal, quote check, numeric recall and hallucination, F1, composite, bootstrap CI. [`score_v1.py`](eval/score_v1.py) is the earlier version kept for comparison (see report, Section 5.4). |
 | [`eval/results/`](eval/results/) | Model outputs on the evaluation set and the training log; scores in [`eval/scores.json`](eval/scores.json). |
-| [`docs/midterm/`](docs/midterm/) | Midterm report (PDF and LaTeX source), slides (PDF and PPTX) and the scripts that generate every figure. |
+| [`docs/midterm/`](docs/midterm/) | Midterm report (PDF and LaTeX source), slides (PDF) and figures. |
 
 ## Reproducing
 
 ```bash
-pip install -r requirements.txt rank_bm25 matplotlib python-pptx
+pip install -r requirements.txt rank_bm25
 python eval/score.py                    # rescore saved outputs -> eval/scores.json
-python docs/midterm/make_figures.py     # regenerate figures
 ```
 
 The scripts expect the benchmark under `data/qa/` (copy `rbi_sebi_qa_benchmark/` there) and the corpus at `data/corpus_full.jsonl.gz`. The corpus (about 54 MB) and the trained LoRA adapter (about 100 MB) are not stored in this repository; they are available on request.
