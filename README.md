@@ -1,7 +1,7 @@
 # ARGUS: Fine-Tuning Small Language Models for Reliable RBI/SEBI Regulatory Question Answering
 
-Mohd Fuzail (CH22B080) · Dual Degree Project, Wadhwani School of Data Science and AI, IIT Madras
-Guide: Prof. Nandan Sudarsanam
+Mohd Fuzail (CH22B080) · Dual Degree Project
+· Guide: Prof. Nandan Sudarsanam , Wadhwani School of Data Science and AI, IIT Madras
 
 **Midterm (December 2026):** [report](docs/midterm/ARGUS_Midterm_Report.pdf) · [slides](docs/midterm/ARGUS_Midterm_Slides.pdf)
 
