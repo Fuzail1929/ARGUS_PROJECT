@@ -4,15 +4,15 @@ Each example gets a retrieved context built the same way as eval_rag.jsonl
 (BM25 chunks of the gold doc(s) + one hard-negative distractor doc, ~1100 words),
 except that every chunk holding a gold evidence quote is always included, so the
 model never learns to answer without support. The prompt is the exact one used by
-eval/run_eval.py; the target is in its ANSWER / EVIDENCE format.
+src/evaluation/run_eval.py; the target is in its ANSWER / EVIDENCE format.
 
-Usage: python eval/build_sft.py   -> data/qa/sft/{train,val}.jsonl
+Usage: python src/training/build_sft.py   -> data/sft/{train,val}.jsonl
 """
 import gzip, json, os, random, re, sys, collections
 from rank_bm25 import BM25Okapi
 
-sys.path.insert(0, os.path.dirname(__file__))
-from run_eval import SYSTEM, LONG  # same prompt as the bake-off (mlx import is fine here)
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "evaluation"))
+from run_eval import SYSTEM, LONG  # same prompt as the evaluation
 
 CTX_WORDS, SEED = 1100, 13
 rng = random.Random(SEED)
@@ -100,9 +100,9 @@ def to_example(r, ctx):
         {"role": "assistant", "content": target(r)}]}
 
 
-os.makedirs("data/qa/sft", exist_ok=True)
+os.makedirs("data/sft", exist_ok=True)
 for split in ["train", "val"]:
-    rows = [json.loads(l) for l in open(f"data/qa/splits/{split}.jsonl")]
+    rows = [json.loads(l) for l in open(f"data/benchmark/splits/{split}.jsonl")]
     out, skipped = [], 0
     for r in rows:
         ctx, _ = build_context(r)
@@ -110,7 +110,7 @@ for split in ["train", "val"]:
             skipped += 1; continue
         out.append(to_example(r, ctx))
     rng.shuffle(out)
-    with open(f"data/qa/sft/{split}.jsonl", "w") as f:
+    with open(f"data/sft/{split}.jsonl", "w") as f:
         for ex in out:
             f.write(json.dumps(ex, ensure_ascii=False) + "\n")
     words = [len(ex["messages"][1]["content"].split()) for ex in out]

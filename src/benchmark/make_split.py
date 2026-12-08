@@ -6,7 +6,7 @@
 - Eval set: N items per question_type from test, each with a fixed retrieved
   context = BM25 top chunks from gold doc(s) + one hard-negative distractor doc.
 
-Usage: python eval/make_split.py --data data --per-type 15
+Usage: python src/benchmark/make_split.py --data data --per-type 15
 """
 import argparse, gzip, json, random, re, collections
 from rank_bm25 import BM25Okapi
@@ -20,7 +20,7 @@ a = ap.parse_args()
 rng = random.Random(a.seed)
 tok = lambda s: re.findall(r"[a-z0-9]+", s.lower())
 
-rows = [json.loads(l) for l in open(f"{a.data}/qa/benchmark_qa.jsonl")]
+rows = [json.loads(l) for l in open(f"{a.data}/benchmark/benchmark_qa.jsonl")]
 
 # --- union-find over shared docs
 parent = list(range(len(rows)))
@@ -52,7 +52,7 @@ for g in groups:
 import os
 os.makedirs(f"{a.data}/qa/splits", exist_ok=True)
 for s in target:
-    with open(f"{a.data}/qa/splits/{s}.jsonl", "w") as f:
+    with open(f"{a.data}/benchmark/splits/{s}.jsonl", "w") as f:
         for i, r in enumerate(rows):
             if assign[i] == s: f.write(json.dumps(r, ensure_ascii=False) + "\n")
     print(s, sum(have[s].values()), dict(have[s]))
@@ -107,7 +107,7 @@ for r in ev:
     ctx = norm(" ".join(c["text"] for c in r["context"]))
     for e in r["evidence"]:
         nq += 1; hit += norm(e["quote"]) in ctx
-with open(f"{a.data}/qa/splits/eval_rag.jsonl", "w") as f:
+with open(f"{a.data}/benchmark/splits/eval_rag.jsonl", "w") as f:
     for r in ev: f.write(json.dumps(r, ensure_ascii=False) + "\n")
 print(f"eval items {len(ev)}  types {collections.Counter(r['question_type'] for r in ev)}")
 print(f"retrieval ceiling: {hit}/{nq} gold evidence quotes fully inside context")

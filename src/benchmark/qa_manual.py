@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-qa_manual.py - write benchmark entries by hand (no API) against the same plan and checks
-as qagen.py. Accepted entries land in data/qa/_raw/<job_id>.json (same format as qagen),
-so the two paths can be mixed and `assemble` builds one dataset.
+qa_manual.py - authoring workflow for the benchmark. Works through a plan of jobs
+(document + question types), checks each entry with validation.py, stores accepted
+entries in data/benchmark/_raw/<job_id>.json and rebuilds benchmark_qa.jsonl.
 
-  python qa_manual.py next  --n 25          # show the next pending jobs with passages
-  python qa_manual.py add   batch.json      # validate + store entries, rebuild dataset
-  python qa_manual.py status                # progress
+  python src/benchmark/qa_manual.py next  --n 25      # show the next pending jobs with passages
+  python src/benchmark/qa_manual.py add   batch.json  # validate + store entries, rebuild dataset
+  python src/benchmark/qa_manual.py status            # progress
 
 batch.json: [{"job_id": "...", "question": "...", "answer": "...", "question_type": "...",
               "difficulty": "...", "topic": "...", "evidence": [{"doc_id": "...", "quote": "..."}],
@@ -24,9 +24,9 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-import qagen as q
+import validation as q
 
-OUT = Path("data/qa")
+OUT = Path("data/benchmark")
 RAW = OUT / "_raw"
 PLAN = OUT / "_plan.json"
 _corpus = None

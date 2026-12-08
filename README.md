@@ -1,87 +1,76 @@
 # ARGUS: Fine-Tuning Small Language Models for Reliable RBI/SEBI Regulatory Question Answering
 
-**Dual Degree Project** · Wadhwani School of Data Science and AI, IIT Madras
-**Student:** Mohd Fuzail (CH22B080) · **Guide:** Prof. Nandan Sudarsanam · **Status:** midterm (December 2026)
+Mohd Fuzail (CH22B080) · Dual Degree Project, Wadhwani School of Data Science and AI, IIT Madras
+Guide: Prof. Nandan Sudarsanam
 
-📄 [Midterm report (PDF)](docs/midterm/ARGUS_Midterm_Report.pdf) · 📊 [Midterm slides (PDF)](docs/midterm/ARGUS_Midterm_Slides.pdf) · 📚 [Benchmark](rbi_sebi_qa_benchmark/)
+**Midterm (December 2026):** [report](docs/midterm/ARGUS_Midterm_Report.pdf) · [slides](docs/midterm/ARGUS_Midterm_Slides.pdf)
 
-## Summary
+## What this project is about
 
-A 4-billion-parameter open model (Qwen3.5-4B), fine-tuned with LoRA on a new benchmark of Indian financial regulation, answers questions about RBI and SEBI rules more reliably than the same model without fine-tuning. It answers only from the supplied passages, quotes its evidence word for word, and says `INSUFFICIENT EVIDENCE` when the source does not contain the answer.
+When a compliance officer asks a question about an RBI or SEBI rule, the answer has to come from the actual circular, with the exact wording, numbers and dates. If the circular doesn't say, the right answer is "it doesn't say". General-purpose language models are bad at this. Even with the right document in front of them, they make up answers, quote the wrong (often older) circular, and get thresholds wrong.
 
-| Metric (105 held-out questions) | Base Qwen3.5-4B | Fine-tuned |
+My question is whether a small open model, one that could run inside a bank, can be fine-tuned to behave properly: answer only from the given passages, quote its evidence word for word, and decline when the evidence isn't there.
+
+## What I've done so far
+
+**1. Built a benchmark.** I scraped about 9,300 RBI and SEBI documents (2006–2026) and built 2,000 question–answer pairs from them, covering seven question types. 292 of them are trap questions whose answer is not in the document. Every evidence quote is checked against the source text. I split the data by document, so no circular appears in both training and testing.
+
+**2. Fine-tuned Qwen3.5-4B with LoRA.** Each training question comes with retrieved passages from its source plus one related but wrong document, to teach the model to pick the right source. The model learns a fixed format: an answer followed by quotes, or `INSUFFICIENT EVIDENCE`. Training ran on a free Kaggle T4 GPU and updates only 21.2 M parameters (about 0.5% of the model).
+
+**3. Measured reliability, not just accuracy.** My scorer checks whether the model declines the trap questions, whether its quotes really appear in the passages, whether it gets the key numbers right or invents any, and how close its answers are to the reference.
+
+## Results
+
+On 105 held-out questions, with the same prompt and passages for both models:
+
+| | Base Qwen3.5-4B | Fine-tuned |
 |---|---:|---:|
 | Composite reliability score (90% CI) | 80.5 (76.7–84.6) | **94.8** (92.3–97.2) |
-| Declines unanswerable questions | 53% | **100%** |
-| Evidence quotes verbatim | 90% | **96%** |
-| Numeric recall | 52% | **87%** |
+| Declines trap questions | 8 of 15 | **15 of 15** |
+| Quotes found word for word in the passages | 90% | **96%** |
+| Key numbers recalled | 52% | **87%** |
 | Answer F1 | 0.34 | **0.57** |
 
-The gain is significant: paired bootstrap +14.3 points (90% CI 10.2–18.6); McNemar exact test on unanswerable questions p = 0.016.
+The gain of 14.3 points is well outside the noise (paired bootstrap 90% CI 10.2–18.6).
 
-## Problem
+Things I learned from looking at the errors:
 
-Compliance teams in banks and market intermediaries need answers that are traceable to the exact regulation; a fluent but unsupported answer is worse than none. General-purpose language models, even when given the right documents, still:
+- The base model mostly fails on trap questions by answering a bare "No" to questions that aren't yes/no questions.
+- When the fine-tuned model refused a question that did have an answer, it was usually because the retrieval step never gave it the evidence (4 of 5 cases). So the next bottleneck is retrieval, not the model.
+- My first scorer counted numbers like "Rs.1,00,000" as invented, because of a regex bug. I fixed it; both versions are in the repo and the report.
+- Validation loss was flat after the first epoch, so one epoch is enough.
 
-- invent an answer when the document is silent;
-- misquote or misattribute the source, often to an older version of the same circular;
-- get thresholds, amounts and deadlines wrong.
+## What's next (Jan–May 2027)
 
-The project asks whether a **small, locally deployable** model can be fine-tuned to avoid these failures, and whether it can match or beat larger general-purpose models on them.
+- Compare against other small models, larger open models and commercial APIs on the same questions.
+- Fine-tune two or three more small models to check that the gain comes from the data.
+- Ablations: LoRA rank, epochs, LoRA vs DoRA vs QLoRA, training with and without the distractor, and training-set size, each with three seeds.
+- Test robustness (rephrased questions, harder retrieval) and add an LLM judge checked against human ratings.
 
-**Task.** Given a question *q* and retrieved passages *P* (including one related but wrong *distractor* document), return an answer with 1–3 evidence quotes copied verbatim from *P*, or `INSUFFICIENT EVIDENCE` with a reason when *P* does not contain the answer.
+## Repository structure
 
-## Approach
+```
+data/benchmark/        the benchmark: benchmark_qa.jsonl, splits/ (train, val, test, eval_rag), README
+src/scraping/          regscrape.py: collects the RBI and SEBI documents
+src/benchmark/         qa_manual.py + validation.py: authoring and checking entries; make_split.py: splits
+src/training/          build_sft.py: builds the fine-tuning data (retrieved passages + distractor)
+src/evaluation/        run_eval.py: zero-shot evaluation; score.py: reliability scorer (score_v1.py: old version)
+notebooks/             finetune_kaggle.ipynb: LoRA fine-tuning and evaluation on Kaggle
+results/               outputs/: model answers and training log; scores.json, scores_v1.json
+docs/midterm/          report (PDF + LaTeX source), slides, figures
+```
 
-1. **Corpus.** About 9,300 RBI and SEBI circulars, master directions and regulations (2006–2026), scraped from the regulators' websites.
-2. **Benchmark.** 2,000 question–answer pairs across seven types: factual, numeric threshold, temporal, yes/no compliance, descriptive, multi-hop, and 292 *unanswerable* trap questions. Every evidence quote is verified word for word against its source. Train/validation/test splits (1,600/200/200) share **no source document**, so the model is never tested on a document it has seen.
-3. **Grounded training data.** Each question is paired with BM25-retrieved chunks of its source document (evidence chunks always included) plus chunks of one distractor document. Unanswerable questions train the model to decline rather than guess.
-4. **Fine-tuning.** LoRA (rank 16, 21.2 M trainable parameters, about 0.5% of the model) on Qwen3.5-4B, with the loss computed on answer tokens only, on a free Kaggle T4 GPU.
-5. **Evaluation.** A reliability scorer measures abstention, wrong refusals, whether quotes are really in the passages, numeric recall and invented numbers, yes/no accuracy and answer F1, combined into a composite score with bootstrap confidence intervals. The base model receives the identical prompt and passages.
-
-## Key findings so far
-
-- **Abstention is where fine-tuning helps most.** The base model answered 7 of 15 unanswerable questions, typically with a bare "No"; the fine-tuned model declined all 15.
-- **Numbers and answers improve together.** Numeric recall rose from 52% to 87% and answer F1 from 0.34 to 0.57, with gains on six of seven question types (descriptive answers are unchanged under token F1).
-- **Most remaining refusals are retrieval misses.** In 4 of the fine-tuned model's 5 refusals of answerable questions, the gold evidence was not among the retrieved passages, so declining was the faithful response.
-- **One epoch is enough.** Validation loss was 0.386 after epoch 1 and 0.383 after epoch 2.
-- **Error analysis found a scoring bug** that flagged correct numbers such as "Rs.1,00,000" as invented; it is fixed in scorer v2, and both versions are reported.
-
-## Next steps (Phase 2, Jan–May 2027)
-
-- Compare against zero-shot baselines: other small open models, larger 8–30B open models and commercial APIs, all on the same prompt and passages.
-- Fine-tune 2–3 more small models to show the gain comes from the data rather than one model.
-- Ablations: LoRA rank, epochs, LoRA vs DoRA vs QLoRA, with vs without distractor, training-set size; three seeds each.
-- Robustness (paraphrased questions, harder retrieval) and an LLM judge validated against human ratings.
-
-See Chapter 6 of the [report](docs/midterm/ARGUS_Midterm_Report.pdf) for the bi-weekly plan and risks.
-
-## Repository layout
-
-| Path | Contents |
-|---|---|
-| [`rbi_sebi_qa_benchmark/`](rbi_sebi_qa_benchmark/) | The benchmark: 2,000 Q&A pairs, document-level train/val/test splits, and the 105-question evaluation set with retrieved passages and a distractor document. See its README. |
-| [`scraper/regscrape.py`](scraper/regscrape.py) | Scraper that built the RBI/SEBI corpus. |
-| [`benchmark_tools/qa_manual.py`](benchmark_tools/qa_manual.py) | Benchmark authoring workflow that validates every entry: verbatim evidence, Y/N lead, length, multi-hop sources, absent terms for unanswerable questions. |
-| [`eval/make_split.py`](eval/make_split.py) | Document-level splits and the evaluation set. |
-| [`eval/build_sft.py`](eval/build_sft.py) | Builds the fine-tuning data: BM25 context with forced evidence chunks and one distractor document. |
-| [`eval/finetune_kaggle.ipynb`](eval/finetune_kaggle.ipynb) | Kaggle T4 notebook: LoRA fine-tuning (Unsloth), answer-only loss, base and fine-tuned evaluation. |
-| [`eval/run_eval.py`](eval/run_eval.py), [`eval/run_all.sh`](eval/run_all.sh) | Local zero-shot evaluation (MLX, Apple silicon). |
-| [`eval/score.py`](eval/score.py) | Reliability scorer (v2). [`score_v1.py`](eval/score_v1.py) is the earlier version, kept for comparison (report, Section 5.4). |
-| [`eval/results/`](eval/results/) | Model outputs on the evaluation set and the training log; scores in [`eval/scores.json`](eval/scores.json). |
-| [`docs/midterm/`](docs/midterm/) | Midterm report (PDF and LaTeX source), slides (PDF) and figures. |
-
-## Reproducing the scores
+To rescore the saved outputs:
 
 ```bash
 pip install -r requirements.txt rank_bm25
-python eval/score.py          # rescore saved outputs -> eval/scores.json
+python src/evaluation/score.py
 ```
 
-The scripts expect the benchmark under `data/qa/` (copy `rbi_sebi_qa_benchmark/` there) and the corpus at `data/corpus_full.jsonl.gz`. The corpus (about 54 MB) and the trained LoRA adapter (about 100 MB) are not stored in this repository; they are available on request.
+The document corpus (about 54 MB) and the trained LoRA adapter (about 100 MB) are too large for the repo; I can share them on request. Scripts that need the corpus expect it at `data/corpus_full.jsonl.gz`.
 
-## Notes and limitations
+## Limitations
 
-- Benchmark entries were accepted only after automatic checks and have not yet been human-reviewed; a human spot-check is planned for Phase 2.
-- Results so far come from one training run, one base model and 105 test questions.
-- Answers are correct as of each source document's date, not current law.
+- The benchmark entries passed automatic checks but have not been reviewed by a person yet; I plan a manual spot-check in Phase 2.
+- The results so far come from one training run, one base model and 105 test questions.
+- Answers reflect each document as published, not the current law.

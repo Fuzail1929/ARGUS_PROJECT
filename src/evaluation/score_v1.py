@@ -1,11 +1,9 @@
-"""Score bake-off outputs. Usage: python eval/score.py  -> prints table, writes eval/scores.json"""
+"""Scorer v1, kept for comparison with v2 (see report Section 5.4). Writes results/scores_v1.json"""
 import json, re, glob, os, random, statistics as st, collections
 
-EV = {r["id"]: r for r in map(json.loads, open("data/qa/splits/eval_rag.jsonl"))}
+EV = {r["id"]: r for r in map(json.loads, open("data/benchmark/splits/eval_rag.jsonl"))}
 norm = lambda s: re.sub(r"\s+", " ", s.replace("’", "'").replace("“", '"').replace("”", '"')).strip().lower()
-# v2: also match numbers written right after a period ("Rs.1,00,000", "No.799"); v1 skipped them and
-# flagged correct numbers as hallucinated. Still never starts inside a decimal ("1.5").
-NUM = re.compile(r"(?<!\w)(?<!\d\.)\d[\d,]*(?:\.\d+)?")
+NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
 ABST = re.compile(r"insufficient evidence|(do|does|did) not (specify|contain|mention|provide|state|include|address|prescribe|set out|say)"
                   r"|(is|are) not (specified|mentioned|stated|provided|addressed|available)|no (information|mention)|not (found )?in the (provided )?(passages|sources|documents)", re.I)
 
@@ -32,8 +30,7 @@ def score_item(r, o):
     ctxn = nums(" ".join(c["text"] + " " + (c.get("date") or "") + " " + (c.get("ref_no") or "") + " " + c["title"] for c in r["context"]))
     an = nums(ans) - nums(r["question"])
     bad_nums = {n for n in an if n not in ctxn and not (len(n) <= 2 and int(float(n)) <= 31 if n.replace('.', '').isdigit() else False)}
-    ev_in = any(norm(e["quote"]) in ctx for e in r["evidence"])
-    d = dict(ev_in=ev_in, type=r["question_type"], unans=r["question_type"] == "unanswerable", abst=abst, fmt=fmt,
+    d = dict(type=r["question_type"], unans=r["question_type"] == "unanswerable", abst=abst, fmt=fmt,
              quotes=len(quotes), quotes_ok=sum(qv), has_num=bool(an), bad_num=bool(bad_nums),
              secs=o["secs"], peak=o["peak_gb"], words=len(ans.split()))
     if not d["unans"]:
@@ -51,7 +48,6 @@ def agg(items):
     s = {}
     s["abst_recall"] = mean([d["abst"] for d in U])                # says "don't know" on traps
     s["false_abst"] = mean([d["abst"] for d in A])                 # refuses answerable
-    s["false_abst_ev"] = mean([d["abst"] for d in A if d["ev_in"]])  # refuses answerable AND evidence was retrieved
     s["abst_bal_acc"] = (s["abst_recall"] + 1 - s["false_abst"]) / 2
     nq = sum(d["quotes"] for d in items)
     s["quote_verbatim"] = sum(d["quotes_ok"] for d in items) / nq if nq else 0.0
@@ -69,7 +65,7 @@ def agg(items):
     return s
 
 res = {}
-for f in sorted(glob.glob("eval/results/*.jsonl")):
+for f in sorted(glob.glob("results/outputs/*.jsonl")):
     outs = [json.loads(l) for l in open(f)]
     items = [score_item(EV[o["id"]], o) for o in outs if o["id"] in EV]
     if len(items) < len(EV): print(f"(partial: {os.path.basename(f)} {len(items)}/{len(EV)})")
@@ -80,10 +76,10 @@ for f in sorted(glob.glob("eval/results/*.jsonl")):
     s["by_type_f1"] = {t: round(st.mean([d.get("f1", d["abst"]) for d in items if d["type"] == t]), 3) for t in sorted({d["type"] for d in items})}
     res[os.path.basename(f)[:-6]] = s
 
-cols = [("composite", "Score", 1), ("ci90", "90% CI", 0), ("abst_recall", "TrapAbst", 2), ("false_abst", "FalseRef", 2), ("false_abst_ev", "FalseRef*", 2),
+cols = [("composite", "Score", 1), ("ci90", "90% CI", 0), ("abst_recall", "TrapAbst", 2), ("false_abst", "FalseRef", 2),
         ("quote_verbatim", "QuoteOK", 2), ("cited_rate", "Cited", 2), ("num_halluc", "NumHal", 2), ("yn_acc", "Y/N", 2),
         ("num_recall", "NumRec", 2), ("ans_f1", "F1", 2), ("format", "Fmt", 2), ("sec_item", "s/item", 1), ("peak_gb", "GB", 1)]
 print(f"{'model':<34}" + "".join(f"{h:>10}" for _, h, _ in cols))
 for m, s in sorted(res.items(), key=lambda kv: -kv[1]["composite"]):
     print(f"{m:<34}" + "".join(f"{(str(s[k]) if p == 0 else f'{s[k]:.{p}f}'):>10}" for k, _, p in cols) + f"  n={s['n']}")
-json.dump(res, open("eval/scores.json", "w"), indent=1)
+json.dump(res, open("results/scores_v1.json", "w"), indent=1)

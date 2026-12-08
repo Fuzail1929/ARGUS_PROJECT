@@ -1,30 +1,4 @@
 {
- "Qwen3.5-4B-4bit": {
-  "abst_recall": NaN,
-  "false_abst": 0.0625,
-  "false_abst_ev": 0.0,
-  "abst_bal_acc": NaN,
-  "quote_verbatim": 0.8795180722891566,
-  "cited_rate": 0.875,
-  "num_halluc": 0.0,
-  "yn_acc": NaN,
-  "num_recall": NaN,
-  "ans_f1": 0.4555689685259538,
-  "format": 1.0,
-  "composite": NaN,
-  "sec_item": 31.930625,
-  "peak_gb": 3.91,
-  "ci90": [
-   NaN,
-   NaN
-  ],
-  "n": 32,
-  "by_type_f1": {
-   "descriptive": 0.495,
-   "factual": 0.463,
-   "multi_hop": 0.105
-  }
- },
  "base-Qwen3.5-4B-fp16": {
   "abst_recall": 0.5333333333333333,
   "false_abst": 0.022222222222222223,

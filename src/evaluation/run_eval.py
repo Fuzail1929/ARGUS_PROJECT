@@ -1,7 +1,7 @@
-"""Zero-shot grounded-QA bake-off for candidate SLMs (MLX, Apple silicon).
+"""Zero-shot grounded-QA evaluation of candidate small models (MLX, Apple silicon).
 
-Usage: python eval/run_eval.py MODEL_ID [--limit N]
-Writes eval/results/<model>.jsonl (resumable).
+Usage: python src/evaluation/run_eval.py MODEL_ID [--limit N]
+Writes results/outputs/<model>.jsonl (resumable).
 """
 import argparse, json, os, time, re
 import mlx.core as mx
@@ -35,11 +35,11 @@ def build(r):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("--limit", type=int)
-    ap.add_argument("--data", default="data/qa/splits/eval_rag.jsonl")
+    ap.add_argument("--data", default="data/benchmark/splits/eval_rag.jsonl")
     a = ap.parse_args()
     rows = [json.loads(l) for l in open(a.data)][: a.limit]
-    os.makedirs("eval/results", exist_ok=True)
-    out = f"eval/results/{a.model.split('/')[-1]}.jsonl"
+    os.makedirs("results/outputs", exist_ok=True)
+    out = f"results/outputs/{a.model.split('/')[-1]}.jsonl"
     done = {json.loads(l)["id"] for l in open(out)} if os.path.exists(out) else set()
     t0 = time.time(); model, tok = load(a.model); print(f"loaded in {time.time()-t0:.0f}s", flush=True)
     sampler = make_sampler(temp=0.0)

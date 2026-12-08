@@ -2,7 +2,14 @@ __pycache__/
 *.pyc
 .DS_Store
 .ipynb_checkpoints/
-data/
+.venv*/
+# large or intermediate data (not versioned)
+data/corpus_full.jsonl.gz
+data/sft/
+data/benchmark/_raw/
+data/benchmark/_manual/
+data/benchmark/_plan*.json
+# LaTeX build files
 *.aux
 *.log
 *.bbl
