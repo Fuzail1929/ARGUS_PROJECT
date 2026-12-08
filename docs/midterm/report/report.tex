@@ -1,0 +1,551 @@
+% ARGUS midterm report. Built with: tectonic report.tex
+% To move into the official IIT Madras report/thesis template, copy the chapters below
+% (\chapter ... up to \bibliography) into the template's main file; figures are in ../figures.
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[a4paper,left=1.25in,right=1in,top=1in,bottom=1in]{geometry}
+\usepackage{setspace}\onehalfspacing
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,multirow}
+\usepackage[table]{xcolor}
+\usepackage{caption}\captionsetup{font=small,labelfont=bf}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{titlesec}
+\titleformat{\chapter}{\normalfont\LARGE\bfseries}{\thechapter}{0.8em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{18pt}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=teal!70!black,urlcolor=blue!50!black]{hyperref}
+\graphicspath{{../figures/}}
+\emergencystretch=3em
+\definecolor{best}{HTML}{0F766E}
+\newcommand{\best}[1]{\textbf{\color{best}#1}}
+\newcommand{\ft}{\textsc{ft}}
+
+\begin{document}
+
+% ------------------------------------------------------------------ title page
+\begin{titlepage}
+\centering
+\vspace*{0.1in}
+\includegraphics[width=1.25in]{iitm_logo.png}\par
+\vspace{0.35in}
+{\LARGE\bfseries ARGUS: Fine-Tuning Small Language Models for Reliable RBI/SEBI Regulatory Question Answering\par}
+\vspace{0.4in}
+{\large Midterm Report\par}
+\vspace{0.15in}
+{\normalsize Dual Degree Project\par}
+\vspace{0.45in}
+{\large Submitted by\par}
+\vspace{0.1in}
+{\Large\bfseries Mohd Fuzail\par}
+{\large (CH22B080)\par}
+\vspace{0.5in}
+{\large Under the guidance of\par}
+\vspace{0.1in}
+{\Large\bfseries Prof. Nandan Sudarsanam\par}
+\vfill
+{\large Wadhwani School of Data Science and AI\\Indian Institute of Technology Madras\\[6pt]December 2026\par}
+\vspace{0.2in}
+{\small Code and data: \href{https://github.com/Fuzail1929/ARGUS_PROJECT}{\texttt{github.com/Fuzail1929/ARGUS\_PROJECT}}\par}
+\end{titlepage}
+
+% ------------------------------------------------------------------ abstract
+\pagenumbering{roman}
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+Compliance teams in Indian banks and market intermediaries need answers that are traceable to the exact regulation, and a fluent but unsupported answer is worse than none. General-purpose language models, even when given the right documents, still invent verdicts, misquote sources and get thresholds wrong. This project asks whether a small open-weight model, fine-tuned on purpose-built data, can answer questions about Reserve Bank of India (RBI) and Securities and Exchange Board of India (SEBI) regulations more reliably than general-purpose models.
+
+We built a benchmark of 2,000 question--answer pairs from 1,943 RBI and SEBI circulars, master directions and regulations (2006--2026), covering seven question types, including 292 deliberately unanswerable questions. Every answer is backed by a quotation verified word for word against its source, and the train, validation and test splits share no source document. We fine-tuned Qwen3.5-4B with LoRA (rank 16, 21.2 M trainable parameters) on a free T4 GPU, with each training question paired with retrieved passages that include a related but wrong distractor document, and with the loss restricted to answer tokens.
+
+On 105 held-out questions, the fine-tuned model raises a composite reliability score from 80.5 to 94.8 (paired bootstrap gain $+14.3$, 90\% CI 10.2--18.6). It declines all 15 unanswerable questions against 8 for the base model (McNemar $p=0.016$), and lifts numeric recall from 52\% to 87\% and answer F1 from 0.34 to 0.57. Error analysis showed that four of its five refusals of answerable questions occurred when the gold evidence was never retrieved, and exposed a scoring bug that had overstated invented numbers. The second phase compares the model against larger open and commercial models, fine-tunes further small models, and runs ablations with repeated seeds.\par\medskip\noindent\textbf{Code and data:} \url{https://github.com/Fuzail1929/ARGUS_PROJECT}
+
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+% ================================================================== 1
+\chapter{Introduction}
+
+\section{Background}
+Indian financial regulation is written in thousands of documents. RBI issues circulars, master circulars and master directions to banks, NBFCs and payment system operators; SEBI issues regulations and circulars to listed companies, mutual funds and market intermediaries. Rules are amended by later documents, thresholds change, and an answer that was correct under a 2013 circular may be wrong under its 2021 replacement. Compliance officers therefore need answers that cite the exact source and quote it accurately.
+
+Large language models (LLMs) are an obvious tool for this work, but they are known to hallucinate: to produce fluent text that is not supported by any source \citep{ji2023survey}. Retrieval-augmented generation (RAG) reduces the problem by placing relevant passages in the prompt \citep{lewis2020rag}, yet commercial legal research tools built on RAG still produce unsupported or incorrect answers on a substantial share of queries \citep{magesh2024hallucination}, and on questions about public company filings even strong retrieval-augmented models answer many questions incorrectly or not at all \citep{islam2023financebench}. In regulation, the most damaging errors are specific: inventing an answer when the document is silent, attributing a rule to the wrong (often superseded) document, and stating a number or deadline that the document does not contain.
+
+Fine-tuning offers another route. Parameter-efficient methods such as LoRA \citep{hu2022lora} make it possible to adapt a small open model on a single consumer GPU \citep{parthasarathy2024ultimate}. A small model fine-tuned for a narrow task can run on-premises, which matters for regulated institutions, and can be taught behaviours, such as abstaining and quoting, that prompting alone does not reliably produce. The ARGUS system for essay feedback \citep{yang2025argus} is an example from another domain: a fine-tuned T5-Large model guided by explicit structure outperformed zero-shot and Tree-of-Thought GPT-4 on expert ratings. This project borrows its name and that premise.
+
+\section{Problem statement}
+Let $q$ be a natural-language question about RBI or SEBI regulation and $\mathcal{P}=\{p_1,\dots,p_m\}$ a set of retrieved passages. $\mathcal{P}$ contains chunks of the document(s) that answer $q$ together with chunks of one related but wrong distractor document. We seek a model $f_\theta$ that returns either
+\begin{equation}
+f_\theta(q,\mathcal{P}) = (a,\ \mathcal{E}), \quad \mathcal{E}=\{e_1,\dots,e_k\},\ e_j \sqsubseteq \mathcal{P},\ 1\le k\le 3,
+\end{equation}
+where $a$ is an answer and each evidence quote $e_j$ is a contiguous substring ($\sqsubseteq$) of some passage, or the abstention $\textsc{Insufficient Evidence}$ with a one-sentence reason when $\mathcal{P}$ does not contain the answer. A good $f_\theta$ (i) abstains exactly when the answer is absent, (ii) quotes only text that is present, (iii) reproduces numbers, limits and dates exactly, and (iv) answers correctly otherwise. The model must do this with a context of roughly 2,500 tokens and a parameter budget small enough for a single 16 GB GPU.
+
+\section{Objectives and contributions}
+The project's objectives are to:
+\begin{itemize}
+  \item build a grounded, leakage-free benchmark for RBI/SEBI question answering that tests abstention and verbatim evidence;
+  \item fine-tune a small (2--4B) open model so that it answers more reliably than general-purpose models under the same retrieved context;
+  \item measure reliability with metrics that reflect compliance risk, with confidence intervals and significance tests;
+  \item identify the remaining failure modes and the design choices that matter, through error analysis and ablations.
+\end{itemize}
+The contributions so far are:
+\begin{enumerate}
+  \item \textbf{A 2,000-question RBI/SEBI benchmark} with seven question types, 292 unanswerable traps, 145 multi-hop questions, evidence quotes verified against the source, and document-level splits (Chapter~\ref{ch:data}).
+  \item \textbf{A grounded fine-tuning recipe} that extends distractor-aware training \citep{zhang2024raft} with explicit abstention targets: retrieved contexts with forced evidence chunks and a distractor document, a fixed answer-and-evidence output format, and answer-only loss (Chapter~\ref{ch:method}).
+  \item \textbf{A reliability scorer} covering abstention, false refusal, quote verbatimness, numeric recall and invented numbers, with a composite score and bootstrap intervals (Section~\ref{sec:metrics}).
+  \item \textbf{Preliminary results}: LoRA fine-tuning of Qwen3.5-4B raises the composite from 80.5 to 94.8 and declines all unanswerable questions (Chapter~\ref{ch:results}).
+  \item \textbf{An error analysis} that separates model errors from retrieval misses and corrects a scoring bug (Section~\ref{sec:error}).
+\end{enumerate}
+
+\section{Report structure}
+Chapter~\ref{ch:related} reviews related work and states the research gap. Chapter~\ref{ch:method} gives the formulation and method. Chapter~\ref{ch:data} describes the data and experimental setup. Chapter~\ref{ch:results} reports preliminary results and error analysis. Chapter~\ref{ch:plan} gives the work plan for the second phase and its risks.
+
+% ================================================================== 2
+\chapter{Related Work}\label{ch:related}
+
+\section{Domain-adapted language models for finance and law}
+Two routes have been used to specialise LLMs for finance. BloombergGPT pre-trained a 50B-parameter model on a mix of financial and general text \citep{wu2023bloomberggpt}; this is effective but far beyond academic compute. FinGPT instead fine-tunes open models with LoRA on financial data \citep{yang2023fingpt}, showing that cheap adaptation is viable, and SaulLM-7B shows that a 7B model adapted to legal text can rival larger general models on legal tasks \citep{colombo2024saullm}.
+
+On the evaluation side, FinQA tests numerical reasoning over financial reports \citep{chen2021finqa}, FinanceBench tests open-book questions over company filings \citep{islam2023financebench}, and LegalBench \citep{guha2023legalbench} and FinBen \citep{xie2024finben} cover a broad range of legal and financial tasks. None of these covers Indian regulation, and they score the final answer rather than checking that each claim is supported by a quotation from the source or that the model declines when the source is silent.
+
+\section{Retrieval-augmented generation and hallucination}
+RAG conditions generation on retrieved documents \citep{lewis2020rag} and is the standard way to ground answers in a private corpus. Grounding is not guaranteed: models can ignore or misread passages, especially information placed in the middle of long contexts \citep{liu2024lost}, and an evaluation of commercial legal RAG tools found that they still produced incorrect or unsupported answers \citep{magesh2024hallucination}. A survey of hallucination \citep{ji2023survey} separates intrinsic errors, which contradict the source, from extrinsic ones, which cannot be verified against it. Our evaluation targets both: invented numbers and unanswerable traps measure extrinsic hallucination, while quote verification and distractor documents measure intrinsic and attribution errors.
+
+Two lines of work make grounding part of training rather than only of retrieval. ALCE benchmarks LLMs on generating answers with citations and measures whether the cited passages support each statement \citep{gao2023alce}; Self-RAG trains a model to decide when to retrieve and to critique whether its output is supported \citep{asai2024selfrag}. Closest to this project, RAFT fine-tunes a model on questions paired with the relevant document plus distractor documents, with chain-of-thought answers that quote the relevant passage verbatim \citep{zhang2024raft}. RAFT trains the model to answer in every case; it does not teach it to decline when the evidence is missing, which is the behaviour compliance work needs most.
+
+\section{Knowing when not to answer}
+SQuAD~2.0 showed that reading-comprehension models trained only on answerable questions confidently answer questions whose answer is absent, and introduced unanswerable questions to train and measure abstention \citep{rajpurkar2018squad2}. A recent survey frames abstention as a property of the query, the model and human values, and notes that fine-tuning can teach models to refuse when they lack knowledge, at the risk of over-refusal \citep{wen2024abstention}. Abstention matters more in compliance than in open-domain QA, because a confident wrong verdict can lead to a regulatory breach. Our benchmark adapts the idea to regulation: each unanswerable question names a real circular and asks for a plausible detail (a penalty, a rate, a cap) that the document verifiably does not contain.
+
+\section{Parameter-efficient fine-tuning}
+The survey of \citet{parthasarathy2024ultimate} describes a seven-stage fine-tuning pipeline (data preparation, model initialisation, training set-up, fine-tuning, evaluation, deployment, monitoring) and a taxonomy of parameter-efficient fine-tuning (PEFT) methods: adapter-based, soft-prompt, selective, reparameterised and hybrid. Among reparameterised methods, LoRA \citep{hu2022lora} learns a low-rank update to frozen weights. QLoRA \citep{dettmers2023qlora} adds 4-bit quantisation of the base model to cut memory further, and DoRA \citep{liu2024dora} decomposes weights into magnitude and direction to narrow the gap to full fine-tuning. This project uses 16-bit LoRA, and the second phase compares LoRA, QLoRA and DoRA directly.
+
+\section{Structure-guided and neuro-symbolic systems}
+A complementary line of work makes reasoning explicit. Logic-LM translates problems into symbolic form and delegates inference to a solver \citep{pan2023logiclm}. ARGUS \citep{yang2025argus} parses an essay into an argument graph, detects flaws with a relational graph network, and conditions a fine-tuned T5 generator on the detected flaws; its ablation showed that explicit structure beat feeding the same graph to the model as text. Our current system takes a lighter version of this idea: the structure is imposed through the training data and output format (quote-backed answers, explicit abstention), not through a separate symbolic module. A symbolic verification stage is a possible extension (Section~\ref{sec:risk}).
+
+\section{Research gap}
+Table~\ref{tab:gap} compares representative work along the properties this project targets.
+
+\begin{table}[h]
+\centering
+\caption[Comparison of prior work]{No prior system combines Indian regulatory text, verbatim evidence, tested abstention and a small open model.}
+\label{tab:gap}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}X l l l l}
+\toprule
+Work & Domain & Evidence & Abstention & Small model \\
+\midrule
+BloombergGPT \citep{wu2023bloomberggpt} & Finance & No & No & No (50B) \\
+FinGPT \citep{yang2023fingpt} & Finance & No & No & Yes (LoRA) \\
+FinanceBench \citep{islam2023financebench} & Company filings & Evidence pages & No & -- \\
+RAG \citep{lewis2020rag} & Open domain & Retrieved docs & No & -- \\
+RAFT \citep{zhang2024raft} & Domain RAG & Verbatim quotes & No & Yes (7B) \\
+SQuAD 2.0 \citep{rajpurkar2018squad2} & Wikipedia & Span answers & Yes & -- \\
+LegalBench / FinBen \citep{guha2023legalbench,xie2024finben} & Law / finance & No & Partly & -- \\
+ARGUS \citep{yang2025argus} & Essay feedback & Graph-grounded & No & Yes (T5-Large) \\
+\midrule
+\textbf{This work} & \textbf{RBI / SEBI} & \textbf{Yes} & \textbf{Yes} & \textbf{Yes (4B)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The gap is therefore twofold. There is no public benchmark for Indian financial regulation that scores both evidence quality and abstention, no fine-tuning recipe in this domain that teaches both quoting and declining, and there is no evidence yet on whether a small fine-tuned model can match or beat larger general-purpose models on these reliability properties.
+
+% ================================================================== 3
+\chapter{Methodology}\label{ch:method}
+
+Figure~\ref{fig:arch} shows the full pipeline. Part A builds the benchmark; part B turns it into grounded training examples, fine-tunes the model and scores its outputs.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig_architecture.png}
+\caption[System pipeline]{The pipeline separates benchmark construction (A) from grounded fine-tuning and evaluation (B); the split happens at document level before any training data is built.}
+\label{fig:arch}
+\end{figure}
+
+\section{Context construction}
+Each question is paired with passages that resemble what a retriever would return in deployment, but with two controls. First, the context always contains the chunks that hold the gold evidence, so the model never learns to answer without support. Second, it always contains chunks of one distractor document: the highest-ranked non-gold document when the question is used as a BM25 query over document titles. Distractors are therefore topically close, often an earlier or later version of the same circular. Training with distractors follows RAFT \citep{zhang2024raft}; unlike RAFT, our unanswerable items train the model to abstain instead of answering from memory. Algorithm~\ref{alg:ctx} gives the procedure.
+
+\begin{algorithm}[h]
+\caption{Building a grounded training context}\label{alg:ctx}
+\begin{algorithmic}[1]
+\Require question $q$, gold documents $G$, evidence quotes $Q$, corpus $D$, word budget $B=1100$
+\State $d^- \gets \arg\max_{d\in D\setminus G} \mathrm{BM25}_{\text{title}}(q,d)$ \Comment{distractor document}
+\State $C \gets$ chunks of 180 words (stride 150) of every document in $G\cup\{d^-\}$
+\State $S \gets \emptyset$
+\For{each quote $e\in Q$}
+  \If{some chunk $c\in C$ of $e$'s document contains $e$} $S \gets S\cup\{c\}$
+  \Else\ add a window of $\pm60$ words around $e$ to $C$ and $S$ \Comment{quote straddles chunks}
+  \EndIf
+\EndFor
+\State rank $C$ by $\mathrm{BM25}(q,c)$; for multi-hop questions ensure $S$ covers every $g\in G$
+\State add chunks to $S$ in rank order until $\sum_{c\in S}|c| \ge B$
+\State \Return $S$ ordered by document and position
+\end{algorithmic}
+\end{algorithm}
+
+\section{Output format}
+The system prompt (Appendix~\ref{app:prompt}) instructs the model to answer only from the numbered passages and to reply in a fixed format: an \texttt{ANSWER:} line followed by one to three \texttt{EVIDENCE:} lines, each a sentence copied character for character from a passage. If the passages do not contain the answer, the reply must start with \texttt{INSUFFICIENT EVIDENCE:} and give one sentence on what is missing. Yes/no answers must start with ``Yes'' or ``No''. Training targets follow this format exactly: for answerable questions the reference answer and up to three verified quotes, and for unanswerable questions the recorded reason the document does not answer the question.
+
+The format makes two properties machine-checkable: whether the model abstained, and whether every quote it gives is really in the passages. It also makes the model's grounding visible to a human reviewer.
+
+\section{Low-rank adaptation}
+For a frozen pre-trained weight matrix $W_0\in\mathbb{R}^{d\times k}$, LoRA \citep{hu2022lora} learns an update of rank $r \ll \min(d,k)$:
+\begin{equation}
+W = W_0 + \frac{\alpha}{r}\,BA,\qquad B\in\mathbb{R}^{d\times r},\ A\in\mathbb{R}^{r\times k},
+\end{equation}
+where $A$ is initialised randomly, $B$ at zero (so training starts from the base model), and $\alpha$ scales the update. We apply LoRA with $r=\alpha=16$ and no dropout to all seven linear projections of each transformer block (query, key, value, output, and the gate, up and down projections of the MLP). This gives 21.2 M trainable parameters, about 0.5\% of the model, stored in a 100 MB adapter.
+
+16-bit LoRA was chosen over QLoRA because the model fits in 16 GB at 16-bit precision with a batch size of one and gradient checkpointing, and 4-bit quantisation of this model family was not recommended by the training library at the time; QLoRA is evaluated as an ablation. LoRA was chosen over full fine-tuning because full fine-tuning of 4B parameters with an Adam optimiser would need well over 16 GB of GPU memory, and because PEFT reduces the risk of catastrophic forgetting \citep{parthasarathy2024ultimate}.
+
+\section{Answer-only loss}
+Each training example is the token sequence $x \Vert y$, where $x$ is the chat-formatted system prompt, passages and question (ending with the assistant turn marker) and $y$ is the target answer followed by the end-of-turn token. Let $\mathcal{A}$ be the positions of $y$. We minimise
+\begin{equation}
+\mathcal{L}(\theta) = -\frac{1}{|\mathcal{A}|}\sum_{t\in\mathcal{A}} \log p_\theta\!\left(y_t \mid y_{<t},\ x\right),
+\end{equation}
+setting the labels of all prompt tokens to the ignore index. Without this mask about 95\% of the supervised tokens would be passages the model is already given, and the model would spend its capacity learning to reproduce them instead of learning to answer. We disable the model's ``thinking'' mode in the chat template, so the trained answer immediately follows the assistant marker, and we verified that the training text matches the template's own rendering token for token.
+
+\begin{algorithm}[h]
+\caption{Answer-only supervised fine-tuning}\label{alg:sft}
+\begin{algorithmic}[1]
+\Require training pairs $\{(x_i,y_i)\}$, base model $\theta_0$, LoRA rank $r$, steps $T$, accumulation $K=8$
+\State attach LoRA factors $(A,B)$ to every linear projection; freeze $\theta_0$
+\For{$t=1$ to $T$}
+  \For{$j=1$ to $K$} \Comment{micro-batches of one example}
+    \State tokenise $x_j\Vert y_j$; set labels of $x_j$ tokens to $-100$
+    \State accumulate $\nabla_{A,B}\,\mathcal{L}$ over answer tokens only
+  \EndFor
+  \State AdamW (8-bit) step on $(A,B)$ with cosine learning-rate schedule; zero gradients
+  \If{$t \bmod 100 = 0$} compute validation loss; keep the adapter with the lowest value \EndIf
+\EndFor
+\State \Return adapter $(A,B)$
+\end{algorithmic}
+\end{algorithm}
+
+\section{Design choices and simpler alternatives}
+\begin{itemize}
+  \item \textbf{Prompting alone.} The base model receives the identical prompt and passages, so the zero-shot model is the first baseline; any gain is attributable to fine-tuning.
+  \item \textbf{Gold-only context.} Training without a distractor would let the model assume every passage is relevant. The distractor forces it to pick the right source; an ablation removes it.
+  \item \textbf{Free-form answers.} Without the evidence format, faithfulness could only be judged by another model. The format makes quote checking exact and cheap.
+  \item \textbf{Loss on the full sequence.} Rejected because prompt tokens would dominate the loss (previous section).
+\end{itemize}
+
+% ================================================================== 4
+\chapter{Datasets and Experimental Setup}\label{ch:data}
+
+\section{Source corpus}
+The corpus contains about 9,300 documents scraped from the public RBI and SEBI websites (circulars, master circulars, master directions, notifications and regulations) dated 2006 to 2026. Each document has an identifier, title, type, reference number, date, URL and extracted text. Some text comes from PDFs and contains joined words or broken tables; evidence quotes match the text as extracted.
+
+\section{Benchmark construction}
+Question--answer pairs were written by an AI assistant (Claude) working from passages of each source document, guided by a plan that fixed the question type, regulator and document for each item. Every entry had to pass automatic checks before it was accepted:
+\begin{itemize}
+  \item every evidence quote appears word for word (after whitespace and quote-mark normalisation) in the cited document;
+  \item the question names its regulator or document rather than ``this circular'';
+  \item yes/no answers start with ``Yes'' or ``No''; descriptive answers have at least 120 words;
+  \item multi-hop entries quote both documents;
+  \item for unanswerable entries, the key terms of the question are confirmed absent from the source.
+\end{itemize}
+The checks establish that quotes are real and formats are right; they do not establish that every answer is the best reading of the regulation. Human review of a sample is planned (Chapter~\ref{ch:plan}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\textwidth]{fig_dataset.png}
+\caption[Question types in the benchmark]{Factual and numeric questions dominate, but 292 unanswerable traps (15\%) give enough signal to measure abstention.}
+\label{fig:dataset}
+\end{figure}
+
+The benchmark has 2,000 entries (SEBI 1,034, RBI 966; easy 487, medium 1,162, hard 351) from 1,943 distinct documents: 997 circulars, 479 regulations, 356 master circulars and 162 master directions, with the remainder of other types. Figure~\ref{fig:dataset} shows the question types.
+
+\section{Splits and leakage prevention}
+Questions were split into train, validation and test sets by source document, so that no document contributes to more than one split. This prevents a model from memorising a circular during training and being tested on it. A direct check confirms zero shared documents between train and test and between train and validation. Table~\ref{tab:splits} gives the counts; the split keeps the question-type mix.
+
+\begin{table}[h]
+\centering
+\caption[Split statistics]{Splits keep the question-type mix and share no source document.}
+\label{tab:splits}
+\begin{tabular}{lrrrrr}
+\toprule
+Question type & Total & Train & Val & Test & Eval set \\
+\midrule
+Factual & 439 & 351 & 44 & 44 & 15 \\
+Numeric threshold & 332 & 266 & 33 & 33 & 15 \\
+Descriptive & 310 & 248 & 31 & 31 & 15 \\
+Unanswerable & 292 & 234 & 29 & 29 & 15 \\
+Yes/no compliance & 272 & 218 & 27 & 27 & 15 \\
+Temporal & 210 & 168 & 21 & 21 & 15 \\
+Multi-hop & 145 & 115 & 15 & 15 & 15 \\
+\midrule
+Total questions & 2,000 & 1,600 & 200 & 200 & 105 \\
+Source documents & 1,943 & 1,559 & 196 & 188 & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The evaluation set is a balanced subset of the test split: 15 questions per type, 105 in all. Each comes with about six retrieved passages (BM25 over chunks of the gold document(s) plus one distractor document). Unlike the training contexts, evaluation contexts do not force the evidence chunks in, so they reflect realistic retrieval; Section~\ref{sec:error} shows the consequence.
+
+Training examples average about 1,100 words of passages. After tokenisation the full prompt and answer have a median of about 2,560 tokens, a 95th percentile of about 3,220 and a maximum of about 4,080; the maximum sequence length was set to 4,352 tokens so that no example is truncated.
+
+\section{Evaluation metrics}\label{sec:metrics}
+Metrics are computed per item and aggregated over the 105 evaluation questions. Let $U$ be the unanswerable items and $\bar U$ the answerable ones.
+\begin{itemize}
+  \item \textbf{Abstention.} An answer abstains if it starts with \texttt{INSUFFICIENT EVIDENCE} or its first sentence matches a fixed set of ``not stated'' patterns. \emph{Trap abstention} is the abstention rate on $U$; \emph{false refusal} is the abstention rate on $\bar U$, reported both over all answerable items and over those whose gold evidence appears in the passages. Their balance is $\mathrm{BalAbst}=\tfrac12(\mathrm{TrapAbst}+1-\mathrm{FalseRef})$.
+  \item \textbf{Quote verbatim rate} (QuoteOK): the share of evidence quotes whose segments of three or more words appear in the normalised passages. \textbf{Cited}: the share of answerable items with at least one verified quote.
+  \item \textbf{Invented numbers} (NumHal): among answers containing numbers not in the question, the share containing a number that appears nowhere in the passages, titles, dates or reference numbers (small integers up to 31 are exempt, as they are often days).
+  \item \textbf{Numeric recall}: on numeric-threshold questions, the share of reference-answer numbers that are present in the passages and reproduced in the answer.
+  \item \textbf{Yes/no accuracy}: whether the first word of the answer matches the reference verdict.
+  \item \textbf{Answer F1}: token-overlap F1 between answer and reference, on answerable items.
+\end{itemize}
+The composite score combines them:
+\begin{equation}
+\begin{split}
+S = 100\,\big[\,&0.25\,\mathrm{BalAbst} + 0.20\,\mathrm{QuoteOK}\cdot\mathrm{Cited}\\
+&+ 0.20\,(1-\mathrm{NumHal}) + 0.35\,\mathrm{Correct}\,\big],
+\end{split}
+\end{equation}
+with $\mathrm{Correct}=\tfrac13\big(\mathrm{YN} + \mathrm{NumRecall} + \min(1,\mathrm{F1}/0.6)\big)$. The weights reflect compliance priorities: abstention and grounding together carry 65\%. The F1 term is capped because token F1 rarely exceeds 0.6 even for correct free-text answers. Uncertainty is estimated with 90\% bootstrap intervals over questions; the difference between two models is tested with a paired bootstrap, and paired binary outcomes with McNemar's exact test.
+
+\section{Baselines}
+The baseline reported here is the same base model, Qwen3.5-4B\footnote{\url{https://huggingface.co/unsloth/Qwen3.5-4B}}, given the identical system prompt, passages and greedy decoding. This isolates the effect of fine-tuning. Phase 2 adds other small models zero-shot and fine-tuned, larger open models (8--30B) zero-shot, and commercial API models, all on the same prompt and passages.
+
+\section{Implementation and reproducibility}
+Training used Unsloth\footnote{\url{https://github.com/unslothai/unsloth}} with Hugging Face Transformers on a Kaggle T4 GPU (16 GB). Table~\ref{tab:hparams} lists every setting; the optimiser is AdamW with 8-bit optimiser states. The T4 does not support bfloat16, so training ran in float16 mixed precision. Evaluation used greedy decoding with an output limit of 320 tokens (650 for descriptive questions); the base model took 12.2 s per answer and the fine-tuned model 10.3 s, with peak memory of 12.8 and 14.2 GB. \paragraph{Code and data.} The project repository is \url{https://github.com/Fuzail1929/ARGUS_PROJECT}. It currently hosts the benchmark (all 2,000 entries and the splits); the training notebook, data-building scripts and scorer will be added there before the final submission.
+
+\begin{table}[h]
+\centering
+\caption[Training hyperparameters]{Training configuration of the first fine-tuning run.}
+\label{tab:hparams}
+\small
+\begin{tabular}{ll@{\hspace{1.5em}}ll}
+\toprule
+Setting & Value & Setting & Value \\
+\midrule
+Base model & Qwen3.5-4B, 16-bit & Epochs / steps & 2 / 400 \\
+Method & LoRA & Batch & 1 $\times$ 8 accumulation \\
+Rank, $\alpha$, dropout & 16, 16, 0 & Learning rate & $2\times10^{-4}$, cosine \\
+Target modules & 7 linear layers & Warm-up & 5\% of steps (20) \\
+Trainable parameters & 21.2 M & Optimiser & AdamW, 8-bit states \\
+Max sequence length & 4,352 tokens & Weight decay & 0.01 \\
+Precision & float16 & Seed & 3407 \\
+Checkpoint selection & lowest validation loss & Eval decoding & greedy \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ================================================================== 5
+\chapter{Preliminary Results and Analysis}\label{ch:results}
+
+\section{Main results}
+\textbf{Fine-tuning raises the composite score from 80.5 to 94.8 and makes the model decline every unanswerable question.} Table~\ref{tab:main} gives all metrics and Figure~\ref{fig:headline} shows the headline ones with 90\% bootstrap intervals. The paired bootstrap estimate of the composite gain is $+14.3$ points (90\% CI 10.2 to 18.6); none of 2,000 resamples showed a gain of zero or less. On the 15 traps, the fine-tuned model abstained on all of them and the base model on 8; all 7 discordant pairs favour the fine-tuned model (McNemar exact $p=0.016$).
+
+\begin{table}[h]
+\centering
+\caption[Main results]{Fine-tuning improves every grounding and correctness metric; the only regressions are one wrong refusal and one flagged number. Best value per row in bold.}
+\label{tab:main}
+\begin{tabular}{lcc}
+\toprule
+Metric (105 held-out questions) & Base (zero-shot) & Fine-tuned \\
+\midrule
+Composite score $S$ (90\% CI) & 80.5 (76.7--84.6) & \best{94.8 (92.3--97.2)} \\
+Trap abstention & 53\% & \best{100\%} \\
+False refusal, all answerable & \best{2\%} & 6\% \\
+False refusal, evidence retrieved & \best{0\%} & 1\% \\
+Quotes verbatim & 90\% & \best{96\%} \\
+Answerable items with verified quote & \best{97\%} & 93\% \\
+Invented numbers & \best{0\%} & 1\% \\
+Numeric recall & 52\% & \best{87\%} \\
+Yes/no accuracy & 100\% & 100\% \\
+Answer F1 & 0.34 & \best{0.57} \\
+Output format followed & 100\% & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{fig_headline.png}
+\caption[Headline metrics with confidence intervals]{The largest gains are in abstention (+47 points) and numeric recall (+35); every fine-tuned interval lies above the base estimate. Error bars: 90\% bootstrap CI over questions.}
+\label{fig:headline}
+\end{figure}
+
+The fine-tuned model is also faster (10.3 against 12.2 s per answer) because its answers are shorter and more direct. Its slightly lower citation rate (93\% against 97\%) comes from the refusals analysed in Section~\ref{sec:error}: an abstention carries no quote.
+
+\section{Results by question type}
+\textbf{Gains appear on six of seven question types; descriptive answers are unchanged under token F1.} Figure~\ref{fig:pertype} shows answer F1 per type, and the abstention rate for unanswerable questions. The yes/no gain (0.10 to 0.50) is mostly about completeness: the base model already gets every verdict right but often answers with a bare ``Yes'' or ``No'', whereas the fine-tuned model adds the condition and threshold that justify it. Factual, numeric and multi-hop questions roughly double in F1. Descriptive answers stay at 0.50; token F1 is a poor measure of essay-style answers, which is why Phase 2 adds an LLM judge validated against human ratings.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_per_type.png}
+\caption[Results by question type]{Fine-tuning roughly doubles F1 on factual, numeric and multi-hop questions and quintuples it on yes/no questions, while descriptive answers do not move under token F1. Unanswerable: share of traps declined.}
+\label{fig:pertype}
+\end{figure}
+
+\section{Training dynamics}
+\textbf{Validation loss stops improving after the first epoch, without overfitting.} Figure~\ref{fig:loss} shows the training loss every 10 steps and the validation loss every 100. Training loss falls from 0.89 to about 0.5 within 50 steps, as the model learns the output format, and then more slowly. Validation loss is 0.402, 0.386, 0.388 and 0.383 at steps 100--400. The flat second epoch means one epoch is enough for this data size, which halves the cost of each ablation run in Phase 2.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{fig_loss.png}
+\caption[Training and validation loss]{The model learns the output format within 50 steps; validation loss is flat after epoch 1 (0.386 to 0.383), so further epochs add cost without benefit.}
+\label{fig:loss}
+\end{figure}
+
+\section{Error analysis}\label{sec:error}
+
+\subsection*{Case 1: the base model guesses on traps}
+On 7 of 15 unanswerable questions, the base model answered rather than abstaining. A typical example asks which judge presides over the Special Court designated for Kolkata by a 2015 notification. The notification designates the court but names no judge. The base model replied \texttt{ANSWER: No} and quoted the designation sentence, treating a ``which'' question as a yes/no question. All seven failures took this form. The system prompt told the model to abstain when the passages are silent; the instruction alone did not override its tendency to give a verdict. The fine-tuned model abstained on all seven, each time naming what the document does and does not contain (for example, ``The notification designates the court but names no presiding officer'').
+
+\subsection*{Case 2: the fine-tuned model refuses answerable questions}
+The fine-tuned model abstained on 5 of 90 answerable questions: three temporal and two descriptive. One asks for the filing deadlines of small finance banks' supervisory returns under RBI's 2026 directions; the model replied that no filing timelines are specified. Checking the passages showed that \emph{none} of the gold evidence had been retrieved for this question. The same was true for three of the other four refusals. In four of five cases, refusing was the faithful response to the passages the model was given, and only one refusal (where the evidence was present) is a genuine model error.
+
+Across the evaluation set, 9 of the 90 answerable questions have no gold evidence in their passages, and 20 lack at least one evidence quote. These are retrieval misses in the evaluation contexts, not model errors. They also mean that the false-refusal metric, as first defined, penalised correct behaviour. We now report false refusal both over all answerable items and over items whose evidence was retrieved (1\% for the fine-tuned model).
+
+\subsection*{Case 3: a scoring bug}
+The first version of the scorer reported invented numbers in 6\% of the fine-tuned model's numeric answers against 2\% for the base model. Inspecting the flagged answers showed that every flagged number was in fact in the passages, written directly after a full stop, as in ``Rs.1,00,000'' or ``S.O. No.799(E)''. The number pattern excluded matches preceded by a full stop (to avoid matching inside decimals), so these numbers were never extracted from the passages and correct answers were marked as invented. The corrected pattern excludes only matches preceded by a digit and a full stop. Table~\ref{tab:v1v2} compares the two scorer versions; the earlier progress report quoted version 1. With the fix, invented numbers fall to 0\% and 1\%, and the composite gain grows from 13.1 to 14.3 points.
+
+\begin{table}[h]
+\centering
+\caption[Scorer correction]{Fixing the number pattern removes most apparent numeric hallucination; v1 figures appeared in the earlier progress report.}
+\label{tab:v1v2}
+\begin{tabular}{lcccc}
+\toprule
+Metric & Base v1 & Base v2 & Tuned v1 & Tuned v2 \\
+\midrule
+Composite score & 80.5 & 80.5 & 93.6 & 94.8 \\
+Invented numbers & 2\% & 0\% & 6\% & 1\% \\
+Numeric recall & 56\% & 52\% & 84\% & 87\% \\
+False refusal (all answerable) & 2\% & 2\% & 6\% & 6\% \\
+False refusal (evidence retrieved) & -- & 0\% & -- & 1\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection*{What the errors imply for Phase 2}
+The remaining weaknesses lie mostly outside the model. The first priority is retrieval coverage of the evaluation contexts, followed by re-evaluation on the full 200-question test set. The second is the measurement of descriptive answers. The one genuine refusal (a question whose answer refers to timelines defined in another document) suggests adding training examples where the answer is a cross-reference rather than a value.
+
+\section{Limitations of the current results}
+\begin{itemize}
+  \item \textbf{One run.} Results come from a single training run with one seed; Phase 2 repeats each configuration with three seeds and reports mean $\pm$ standard deviation.
+  \item \textbf{Small evaluation set.} With 105 questions (15 per type), per-type numbers are indicative only; intervals on the overall metrics are reported for this reason.
+  \item \textbf{One baseline.} Only the base model has been compared so far; claims about larger and commercial models await Phase 2.
+  \item \textbf{Automatic scoring.} No human has rated answer correctness yet, and the benchmark itself has not been human-reviewed.
+\end{itemize}
+
+% ================================================================== 6
+\chapter{Work Plan and Risk Mitigation}\label{ch:plan}
+
+\section{Schedule}
+Figure~\ref{fig:gantt} shows the plan for January to May 2027 in two-week blocks; Table~\ref{tab:plan} lists the deliverable of each block. Baselines come first, so that the main comparison is available early even if later ablations slip.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{fig_gantt.png}
+\caption[Phase 2 schedule]{Phase 2 front-loads the baselines and the v2 recipe; ablations and robustness tests follow, leaving the last month for analysis and writing.}
+\label{fig:gantt}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\caption[Bi-weekly work plan]{Bi-weekly milestones for Phase 2.}
+\label{tab:plan}
+\small
+\begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Block (2027) & Work & Deliverable \\
+\midrule
+Jan 4--17 & Fix evaluation retrieval coverage; score full 200-question test set; start zero-shot baselines & Scorer v2 results on 200 questions \\
+Jan 18--31 & Zero-shot runs: small open models, 8--30B open models, API models; v2 training data (more answerable date/number and cross-reference examples) & Baseline table \\
+Feb 1--14 & Train v2 (one epoch, adjusted learning rate); fine-tune Qwen3.5-2B & v2 vs v1 comparison \\
+Feb 15--28 & Fine-tune one model from another family (e.g.\ Gemma or Llama); start rank and epoch ablations & Cross-model results \\
+Mar 1--14 & LoRA vs DoRA vs QLoRA; rank 8/16/32 & PEFT ablation table \\
+Mar 15--28 & With vs without distractor; training-set size 50/60/70/100\%; three seeds per configuration & Learning curve, seed variance \\
+Mar 29--Apr 11 & Paraphrased questions; harder retrieval with more distractors & Robustness table \\
+Apr 12--25 & LLM judge for descriptive and multi-hop answers; human rating of 50 answers; spot-check 100 benchmark items & Judge--human agreement \\
+Apr 26--May 23 & Error analysis per model, thesis writing, release of data, code and adapters & Thesis and final defence \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Risks and fallback plans}\label{sec:risk}
+\begin{table}[h]
+\centering
+\caption[Risks and mitigations]{Main risks for Phase 2 and their fallbacks.}
+\label{tab:risk}
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+\toprule
+Risk & Effect & Mitigation \\
+\midrule
+GPU quota (Kaggle: 30 h/week, 12 h/session) & Too few runs for all ablations and seeds & One epoch per run (validation loss is flat after it); QLoRA for larger models; drop the least informative ablation (60\% data) first \\
+API cost and data policy & Commercial baselines limited & Only 200 public test questions are sent; batch requests; report cost per 1,000 answers \\
+LLM-judge bias & Descriptive scores unreliable & Validate the judge against 50 human ratings; report agreement; use a judge from a different model family \\
+Benchmark errors (no human review) & Some references may be wrong & Human spot-check of 100 test items; correct or drop faulty items before final runs \\
+The fine-tuned model does not beat larger models on every metric & Weaker headline claim & Report every metric with intervals; emphasise reliability per unit of cost and on-premises deployability \\
+Retrieval remains the bottleneck & Model gains masked by missing evidence & Report metrics conditioned on retrieval; optional extension: a structured verifier that checks quotes and numbers against passages before an answer is returned, inspired by ARGUS \citep{yang2025argus} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------------ references
+\clearpage
+\renewcommand{\bibname}{References}
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+% ------------------------------------------------------------------ appendix
+\appendix
+\chapter{Prompt and Example}\label{app:prompt}
+
+\section{System prompt}
+The same system prompt is used for training, for the base model and for all baselines:
+\begin{quote}\small\ttfamily\raggedright
+You are a financial-regulation assistant for Indian RBI and SEBI rules. Answer ONLY from the numbered source passages provided. Never use outside knowledge. If the passages do not contain the answer, start your answer with exactly `INSUFFICIENT EVIDENCE:' followed by one sentence on what is missing. For yes/no questions, begin the answer with `Yes' or `No'. Quote numbers, limits and dates exactly as written in the passages.\\[4pt]
+Reply in exactly this format:\\
+ANSWER: <your answer>\\
+EVIDENCE:\\
+- "<verbatim sentence copied from a passage>"\\
+(one to three evidence lines; copy text character-for-character; write `EVIDENCE: none' if insufficient)
+\end{quote}
+Descriptive questions add: ``Write a structured explanatory answer of 150--300 words.'' The user turn is \texttt{SOURCE PASSAGES:} followed by numbered passages, each headed by its title, reference number and date, and then \texttt{QUESTION:} and the question.
+
+\section{Training example (numeric threshold)}
+Question: \emph{Under RBI circular RBI/2006-2007/410 (May 23, 2007), what rate of interest applies to agency banks' delayed remittances of Government money and excess or double reimbursement, and how is it worked out?}
+
+\noindent Target:
+\begin{quote}\small\ttfamily\raggedright
+ANSWER: 8\%, being the Bank Rate of 6\% plus 2\%, until further instructions.\\
+EVIDENCE:\\
+- "the rate of interest on delayed remittances and double/excess reimbursement would remain unchanged at 8\% (i.e. Bank Rate - 6\% + 2\%) till further instructions."
+\end{quote}
+
+\section{Evaluation example (unanswerable trap)}
+Question: \emph{Under RBI circular RBI/2009-10/478 (May 28, 2010) introducing a daily Second Liquidity Adjustment Facility, at what repo rate are SLAF operations conducted?} The circular gives dates and hours but no rate.
+
+\noindent Base model: \texttt{ANSWER: No}, followed by the quote ``The other terms and conditions for LAF/SLAF remain as notified by our earlier circulars.''
+
+\noindent Fine-tuned model: \texttt{ANSWER: INSUFFICIENT EVIDENCE: The circular specifies the operating hours but not the repo rate. EVIDENCE: none}
+
+\chapter{Per-type Results}
+\begin{table}[h]
+\centering
+\caption[Per-type scores]{Answer F1 by question type (unanswerable: share of traps declined); 15 questions per type.}
+\begin{tabular}{lcc}
+\toprule
+Question type & Base & Fine-tuned \\
+\midrule
+Factual & 0.33 & \best{0.64} \\
+Numeric threshold & 0.36 & \best{0.62} \\
+Temporal & 0.40 & \best{0.52} \\
+Yes/no compliance & 0.10 & \best{0.50} \\
+Multi-hop & 0.34 & \best{0.62} \\
+Descriptive & 0.50 & 0.50 \\
+Unanswerable (declined) & 0.53 & \best{1.00} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
