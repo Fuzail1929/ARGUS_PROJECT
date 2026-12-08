@@ -41,5 +41,4 @@ The scripts expect the benchmark under `data/qa/` (copy `rbi_sebi_qa_benchmark/`
 
 ## Notes
 
-- Benchmark entries were written by an AI assistant (Claude) from source passages and accepted only after automatic checks; they have not been human-reviewed. See the benchmark README for limitations.
 - Answers are correct as of each source document's date, not current law.
